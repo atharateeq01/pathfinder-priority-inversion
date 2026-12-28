@@ -1,0 +1,16 @@
+choice APP_LOCK
+	prompt "Lock protocol used after boot"
+	default APP_LOCK_SEM
+
+config APP_LOCK_SEM
+	bool "Binary semaphore (no protocol, shows the bug)"
+
+config APP_LOCK_PIP
+	bool "Priority inheritance (k_mutex)"
+
+config APP_LOCK_PCP
+	bool "Immediate priority ceiling"
+
+endchoice
+
+source "Kconfig.zephyr"

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mars Pathfinder priority inversion</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
+--SEM:#f47230;--PIP:#257de0;--PCP:#00b894;--critical:#dc3c3d;--lock:#6a4ce2;--run:#666}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
+--grid:#303030;--axis:#474747;--SEM:#e76624;--PIP:#338ced;--PCP:#00a888;--lock:#9887ef;--run:#9c9c9c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:24px;line-height:1.2;margin:0 0 4px}h2{font-size:17px;margin:0 0 2px}h3{font-size:14px;margin:0 0 8px}
+p{margin:0}.sub{color:var(--ink2);max-width:70ch}
+section{background:var(--surface);border:1px solid var(--grid);border-radius:10px;padding:20px;margin-top:16px}
+.bar{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:end;margin-top:20px}
+.bar label,.bar .grp>span{display:block;font-size:13px;color:var(--ink2);margin-bottom:4px}
+button,select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--axis);border-radius:7px;padding:7px 13px;min-height:38px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--ink2)}button:disabled,select:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],button.main{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--PIP);outline-offset:2px}
+.seg{display:flex;gap:6px}
+#status{margin-top:14px;font-size:14px;color:var(--ink2);min-height:21px}#status b{color:var(--ink);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--ink2);margin:12px 0 16px}
+.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+@media(max-width:800px){.cols{grid-template-columns:1fr;gap:20px}}
+.row{display:grid;grid-template-columns:36px 1fr;align-items:center;gap:8px;height:28px;font-size:13px;color:var(--ink2)}
+.track{display:flex;align-items:center;gap:7px;border-left:1px solid var(--axis);height:100%}
+.fill{height:16px;border-radius:0 4px 4px 0;min-width:2px;flex:none}
+.val{color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:end}
+svg{display:block;width:100%;height:auto;margin-top:8px}svg text{fill:var(--ink2);font-size:12px}
+.scroll{overflow-x:auto;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:13.5px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--grid);white-space:nowrap}
+th{color:var(--ink2);font-weight:500;vertical-align:bottom}th:first-child,td:first-child{text-align:left}
+.bad{font-weight:600}.bad::before{content:"\26A0\00A0";color:var(--critical)}
+.empty{color:var(--ink2);padding:14px 0}
+.track>.val:first-child{padding-left:8px}
+input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
+#simView,#line{overflow-x:auto}#simView svg,#line svg{min-width:560px}
+#simText{font-size:17px;line-height:1.45;min-height:75px;max-width:68ch;margin-top:10px}
+#simView svg text.on{fill:#fff;font-weight:600}#simView svg text.name{fill:var(--ink);font-size:14px;font-weight:600}
+@media (prefers-color-scheme:dark){#simView svg text.on{fill:#0b0b0b}}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);font-size:13px;padding:7px 10px;border-radius:7px;display:none;z-index:2;white-space:pre-line}
+</style>
+</head>
+<body>
+<main>
+<h1>Mars Pathfinder priority inversion</h1>
+<p class="sub">In 1997 the Pathfinder lander kept resetting itself on Mars. See why it happened, how two protocols fix it, and what a real board measures.</p>
+
+<section id="sim">
+  <h2>Simulation</h2>
+  <p class="sub">Three tasks share one processor. HIGH and LOW also share one lock. The bars are not drawn to scale, but the times are exact.</p>
+  <div class="bar" style="margin-top:14px">
+    <div class="seg" id="simModes"></div>
+    <div><label for="simWork">MED work: <span id="simWorkText"></span></label><input type="range" id="simWork" min="100" max="1400" step="100" value="700"></div>
+  </div>
+  <div id="simView"></div>
+  <p id="simText" aria-live="polite"></p>
+  <div class="bar" style="margin-top:12px">
+    <button class="main" id="simPlay">Play</button>
+    <button id="simBack">Back</button><button id="simNext">Next step</button>
+    <button id="simBoard">Run this on the board</button>
+  </div>
+  <div class="scroll"><table id="simResult"></table></div>
+</section>
+
+<h1 style="margin-top:44px">Measured on the board</h1>
+<p class="sub">Live from the nRF52840. Each number is the worst case measured since this screen was started.</p>
+
+<div class="bar">
+  <button class="main" id="run">Run full test</button>
+  <div class="grp"><span>Lock on the board</span><div class="seg" id="modes"></div></div>
+  <div><label for="work">MED work on the board</label><select id="work"></select></div>
+</div>
+<p id="status" role="status">Connecting to the board…</p>
+
+<section>
+  <div class="head">
+    <div><h2>Response time of each task</h2><p class="sub">From the moment the task should start until it has finished.</p></div>
+    <div><label class="sub" for="pick" style="font-size:13px">Compare at MED work </label><select id="pick"></select></div>
+  </div>
+  <div class="legend" id="legend"></div>
+  <div class="cols" id="resp"></div>
+</section>
+
+<section>
+  <h2>Critical section of each task</h2>
+  <p class="sub">How long the task held the shared lock. The code inside takes 1 ms for HIGH and 4 ms for LOW; anything above that is time spent interrupted while holding it.</p>
+  <div class="cols" id="cs" style="margin-top:16px"></div>
+</section>
+
+<section>
+  <h2>HIGH task as MED gets busier</h2>
+  <p class="sub">With the bug, HIGH waits for work that has nothing to do with it. With PIP and PCP the two lines lie on top of each other.</p>
+  <div id="line"></div>
+</section>
+
+<section>
+  <h2>All measurements</h2>
+  <p class="sub">Worst case in ms. Every single cycle is in <span id="file"></span>.</p>
+  <div class="scroll" id="table"></div>
+</section>
+</main>
+<div id="tip"></div>
+<script>
+const NAMES={SEM:"Bug (no protocol)",PIP:"PIP (priority inheritance)",PCP:"PCP (priority ceiling)"};
+const SHORT={SEM:"Bug",PIP:"PIP",PCP:"PCP"},MODES=["SEM","PIP","PCP"];
+const TASKS=[["high","HIGH: bus manager",125],["med","MED: communications",1500],["low","LOW: weather task",1500]];
+const HIGH_DEADLINE=125,$=id=>document.getElementById(id);
+const rows=[];let picked=null,busy=false,note="",workDirty=0;
+const ms=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
+
+function groups(){
+  const g={};
+  for(const r of rows){
+    const k=r.mode+r.med_work,o=g[k]??={mode:r.mode,work:r.med_work,n:0,reset:null};
+    if(r.event==="watchdog_reset"){o.reset=r.high_block;continue}
+    o.n++;
+    for(const f of ["high_resp","med_resp","low_resp","high_block","high_cs","low_cs"])o[f]=Math.max(o[f]??0,r[f]);
+  }
+  return g;
+}
+function bars(field,g,max,none){
+  return MODES.map(m=>{
+    const o=g[m+picked],v=o?.[field];let mark="",text;
+    if(none)text="never uses the lock";
+    else if(v!=null){mark=`<div class="fill" style="width:${Math.max(.5,v/max*62)}%;background:var(--${m})"></div>`;text=ms(v)+" ms"}
+    else text=o?.reset!=null?'<span class="bad">watchdog reset</span>':"not measured yet";
+    return `<div class="row" data-tip="${NAMES[m]}\n${none||v==null?(o?.reset!=null&&!none?"HIGH was blocked for "+ms(o.reset)+" ms, then the board reset":"No value"):v.toFixed(3)+" ms, worst of "+o.n+" cycles"}"><span>${SHORT[m]}</span><div class="track">${mark}<span class="val">${text}</span></div></div>`;
+  }).join("");
+}
+function lineChart(g){
+  const W=Math.max(560,$("line").clientWidth||900),H=300,L=44,R=130,T=14,B=44;
+  const pts=m=>Object.values(g).filter(o=>o.mode===m&&o.n).sort((a,b)=>a.work-b.work);
+  const all=MODES.flatMap(pts);
+  if(!all.length)return '<p class="empty">No measurements yet.</p>';
+  const xm=1400,top=Math.max(200,...all.map(o=>o.high_resp)),step=top>800?250:top>400?200:top>200?100:50,ym=Math.ceil(top/step)*step;
+  const x=v=>L+v/xm*(W-L-R),y=v=>H-B-v/ym*(H-T-B);
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Response time of the HIGH task against MED work, for the bug, PIP and PCP. Values are in the table below.">`;
+  for(let v=0;v<=ym;v+=step)s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--${v?"grid":"axis"})"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
+  for(let v=0;v<=xm;v+=200)s+=`<text x="${x(v)}" y="${H-B+18}" text-anchor="middle">${v}</text>`;
+  s+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">MED work (ms)</text>`;
+  s+=`<line x1="${L}" x2="${W-R}" y1="${y(HIGH_DEADLINE)}" y2="${y(HIGH_DEADLINE)}" stroke="var(--ink2)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${W-R+8}" y="${y(HIGH_DEADLINE)+4}">Deadline, 125 ms</text>`;
+  for(const m of MODES){
+    const p=pts(m);if(!p.length)continue;
+    s+=`<polyline fill="none" stroke="var(--${m})" stroke-width="2" stroke-linejoin="round" points="${p.map(o=>x(o.work)+","+y(o.high_resp))}"/>`;
+    for(const o of p)s+=`<circle cx="${x(o.work)}" cy="${y(o.high_resp)}" r="5" fill="var(--${m})" stroke="var(--surface)" stroke-width="2"/><circle cx="${x(o.work)}" cy="${y(o.high_resp)}" r="14" fill="transparent" data-tip="${NAMES[m]}\nMED work ${o.work} ms\nHIGH response ${o.high_resp.toFixed(3)} ms"/>`;
+  }
+  const bug=pts("SEM"),fix=[...pts("PIP"),...pts("PCP")].sort((a,b)=>b.work-a.work)[0];
+  const reset=Object.values(g).filter(o=>o.mode==="SEM"&&o.reset!=null).sort((a,b)=>a.work-b.work)[0];
+  if(bug.length){const o=bug.at(-1);s+=`<text x="${x(o.work)+12}" y="${y(o.high_resp)+4}">Bug${reset?`, watchdog reset at ${reset.work} ms`:""}</text>`}
+  if(fix)s+=`<text x="${Math.max(x(fix.work)+12,W-R+8)}" y="${y(fix.high_resp)-2}">${pts("PIP").length&&pts("PCP").length?"PIP and PCP":SHORT[fix.mode]}</text>`;
+  return s+"</svg>";
+}
+function table(g){
+  const list=Object.values(g).sort((a,b)=>MODES.indexOf(a.mode)-MODES.indexOf(b.mode)||a.work-b.work);
+  if(!list.length)return '<p class="empty">No measurements yet.</p>';
+  const c=(o,f)=>o[f]==null?"–":o[f].toFixed(3);
+  return `<table><thead><tr><th>Lock</th><th>MED work</th><th>HIGH response</th><th>MED response</th><th>LOW response</th><th>HIGH blocked</th><th>HIGH critical<br>section</th><th>LOW critical<br>section</th><th>Cycles</th><th>Result</th></tr></thead><tbody>`+
+  list.map(o=>`<tr><td><span class="key" style="background:var(--${o.mode})"></span>${SHORT[o.mode]}</td><td>${o.work}</td><td>${c(o,"high_resp")}</td><td>${c(o,"med_resp")}</td><td>${c(o,"low_resp")}</td><td>${o.reset!=null&&!o.n?"&gt; "+o.reset.toFixed(3):c(o,"high_block")}</td><td>${c(o,"high_cs")}</td><td>${c(o,"low_cs")}</td><td>${o.n}</td><td>${o.reset!=null?'<span class="bad">Watchdog reset</span>':o.high_resp>HIGH_DEADLINE?'<span class="bad">HIGH missed deadline</span>':"All on time"}</td></tr>`).join("")+"</tbody></table>";
+}
+function draw(){
+  const g=groups(),works=[...new Set(rows.map(r=>r.med_work))].sort((a,b)=>a-b);
+  if(!draw.manual){ // the busiest setting that every measured mode survived
+    const ok=works.filter(w=>MODES.every(m=>g[m+w]?.n));
+    picked=ok.at(-1)??rows.at(-1)?.med_work??null;
+  }
+  $("pick").innerHTML=works.map(w=>`<option value="${w}"${w===picked?" selected":""}>${w} ms</option>`).join("")||"<option>–</option>";
+  const max=f=>Math.max(1,...MODES.flatMap(m=>f.map(k=>g[m+picked]?.[k]??0)));
+  const rm=max(["high_resp","med_resp","low_resp"]),cm=max(["high_cs","low_cs"]);
+  $("resp").innerHTML=TASKS.map(([k,n])=>`<div><h3>${n}</h3>${bars(k+"_resp",g,rm)}</div>`).join("");
+  $("cs").innerHTML=TASKS.map(([k,n])=>`<div><h3>${n}</h3>${bars(k+"_cs",g,cm,k==="med")}</div>`).join("");
+  $("line").innerHTML=lineChart(g);$("table").innerHTML=table(g);drawSimResult();
+}
+function status(s){
+  const last=rows.at(-1);busy=!!s.test;
+  for(const b of document.querySelectorAll("#modes button")){b.disabled=busy||!s.connected;b.setAttribute("aria-pressed",last?.mode===b.dataset.m)}
+  $("work").disabled=busy||!s.connected;$("run").disabled=$("simBoard").disabled=busy||!s.connected;
+  $("run").textContent=busy?"Test running…":"Run full test";
+  if(last&&document.activeElement!==$("work")&&Date.now()>workDirty)$("work").value=last.med_work;
+  $("file").textContent=s.file;
+  $("status").innerHTML=!s.connected?"<b>Board not connected.</b> Check the USB cable and the power switch.":busy?`<b>${s.test}</b>`:s.error||note||(last?`<b>Connected.</b> Now running ${NAMES[last.mode]} with ${last.med_work} ms of MED work.`:"<b>Connected.</b> Waiting for the first cycle.");
+}
+async function poll(){
+  try{
+    const s=await(await fetch("/state?since="+rows.length)).json();
+    if(s.total<rows.length)rows.length=0; // the program was restarted
+    else if(s.rows.length){rows.push(...s.rows);draw()}
+    status(s);
+  }catch{$("status").innerHTML="<b>The monitor program has stopped.</b> Start it again with python3 tools/monitor.py"}
+  setTimeout(poll,700);
+}
+async function post(path,body){
+  const r=await(await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
+  note=r.error||"";
+}
+$("modes").innerHTML=MODES.map(m=>`<button data-m="${m}" aria-pressed="false">${SHORT[m]}</button>`).join("");
+$("modes").onclick=e=>{const m=e.target.dataset.m;if(m)post("/set",{mode:m})};
+$("work").innerHTML=Array.from({length:15},(_,i)=>`<option value="${i*100}">${i*100} ms</option>`).join("");
+$("work").onchange=e=>{workDirty=Date.now()+4000;post("/set",{work:+e.target.value});e.target.blur()};
+$("run").onclick=()=>{draw.manual=false;post("/test",{})};
+$("pick").onchange=e=>{picked=+e.target.value;draw.manual=true;draw()};
+$("legend").innerHTML=MODES.map(m=>`<span><span class="key" style="background:var(--${m})"></span>${NAMES[m]}</span>`).join("");
+document.addEventListener("mousemove",e=>{
+  const t=e.target.closest?.("[data-tip]"),b=$("tip");
+  if(!t){b.style.display="none";return}
+  b.textContent=t.dataset.tip;b.style.display="block";
+  b.style.left=Math.min(e.clientX+14,innerWidth-b.offsetWidth-8)+"px";b.style.top=e.clientY+16+"px";
+});
+
+/* ---------- Simulation: same numbers as the firmware ---------- */
+const CS_LOW=4,CS_HIGH=1,PERIOD=125,WDT=1000,FED_BEFORE=PERIOD-CS_HIGH; // last fed 124 ms before the cycle starts
+const sim={mode:"SEM",work:700,pos:0,playing:false,last:0};
+/* A step: [ms, drawn width, HIGH, MED, LOW, LOW's priority, text]. States: run, lock, wait, ready, "" */
+function simulate(mode,C){
+  const wide=2+5*C/1400,out=C+CS_LOW+CS_HIGH;
+  let steps,high,med,low,reset=null;
+  if(mode==="SEM"){
+    high=low=out;med=C;
+    if(FED_BEFORE+out>WDT)reset=WDT-FED_BEFORE;
+    steps=[[0,1,"","","lock","low","LOW takes the lock to write its weather data."],
+      [0,1.4,"wait","","lock","low","HIGH wakes up and needs the same lock. LOW has it, so HIGH must wait."]];
+    if(reset!=null){
+      high=med=low=null;
+      steps.push([reset,wide,"wait","run","stuck","low",`MED wakes up. It outranks LOW, so LOW cannot finish and HIGH stays stuck. After ${reset} ms nobody has fed the watchdog for 1 second, and it resets the board. This is the Pathfinder bug.`]);
+    }else steps.push([C,wide,"wait","run","stuck","low",`MED wakes up. It outranks LOW, so LOW cannot finish. HIGH now waits ${C} ms for MED, a task that never uses the lock. This is priority inversion.`],
+      [CS_LOW,2,"wait","","lock","low","MED is done. LOW can finally finish its 4 ms and give the lock back."],
+      [CS_HIGH,1.4,"lock","","","low",`HIGH gets the lock at last and feeds the watchdog, ${out} ms after it should have started. Its deadline was ${PERIOD} ms${out>PERIOD?", so it is late":""}.`]);
+  }else{
+    let R=out,old;do{old=R;R=out+Math.min(Math.floor(R/PERIOD),11)*CS_HIGH}while(R!==old); // HIGH interrupts MED every 125 ms
+    high=CS_LOW+CS_HIGH;med=low=R;
+    const medStep=[R-high,wide,"ticks","run","","low",`Now MED does its long work. HIGH still interrupts it every ${PERIOD} ms to feed the watchdog, so the board never resets.`];
+    steps=mode==="PIP"?[[0,1,"","","lock","low","LOW takes the lock to write its weather data."],
+      [0,1.4,"wait","","lock","high","HIGH wakes up and needs the lock, so it waits. LOW now inherits HIGH's priority."],
+      [CS_LOW,2,"wait","ready","lock","high","MED wakes up, but LOW now outranks it. LOW finishes its 4 ms without being interrupted."],
+      [CS_HIGH,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH runs at once and feeds the watchdog after only 5 ms."],medStep]
+    :[[0,1,"","","lock","high","LOW takes the lock and is raised to the ceiling at once: the highest priority of any task that uses this lock."],
+      [CS_LOW,2,"ready","ready","lock","high","HIGH and MED wake up, but neither can start. LOW finishes its 4 ms without being interrupted."],
+      [CS_HIGH,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH starts, finds the lock free and never has to wait for it."],medStep];
+  }
+  return {steps,high,med,low,reset};
+}
+function drawSim(){
+  const r=simulate(sim.mode,sim.work),n=r.steps.length;
+  sim.pos=Math.min(sim.pos,n);
+  const cur=Math.min(Math.floor(sim.pos),n-1),part=sim.pos-cur; // part of the current step already played
+  const W=Math.max(560,$("simView").clientWidth||900),L=138,R=6,H=262,lane=56,top=8,total=r.steps.reduce((a,s)=>a+s[1],0),scale=(W-L-R)/total;
+  const label={run:"running",lock:"holds the lock",wait:"waiting for the lock",ready:"ready, cannot run",stuck:"interrupted, keeps the lock"};
+  let texts="";
+  let s="",x=L,t=0,now=0,headX=L,labelEnd=0;
+  const lanes=["HIGH","MED","LOW"];
+  lanes.forEach((name,i)=>{
+    const y=top+i*lane,prio=i===2?(r.steps[cur][5]==="high"?"priority: raised to HIGH":"priority: low"):i?"priority: medium":"priority: high";
+    s+=`<text class="name" x="0" y="${y+18}">${name}</text><text x="0" y="${y+35}">${prio}</text><line x1="${L}" x2="${W-R}" y1="${y+44}" y2="${y+44}" stroke="var(--grid)"/>`;
+  });
+  r.steps.forEach((st,i)=>{
+    const w=st[1]*scale,f=i<cur?1:i===cur?part:0,shown=w*f;
+    if(shown>0){
+      [2,3,4].forEach((k,j)=>{
+        const y=top+j*lane,state=st[k];if(!state)return;
+        if(state==="ticks"){const c=Math.floor((CS_LOW+CS_HIGH+st[0])/PERIOD);for(let q=1;q<=c;q++){const tx=x+w*q/(c+1);if(tx-x<shown-4)s+=`<rect x="${tx}" y="${y+4}" width="4" height="34" rx="1.5" fill="var(--lock)"/>`}return}
+        const solid=state==="run"||state==="lock",fill=state==="lock"?"var(--lock)":state==="run"?"var(--run)":"var(--grid)";
+        if(r.steps[i-1]?.[k]===state)return; // drawn as one block with the step before
+        let span=shown;for(let q=i+1;q<n&&r.steps[q][k]===state;q++)span+=r.steps[q][1]*scale*(q<cur?1:q===cur?part:0);
+        s+=`<rect x="${x+1}" y="${y+4}" width="${Math.max(0,span-2)}" height="34" rx="4" fill="${fill}"${state==="stuck"?' stroke="var(--lock)" stroke-width="2"':""}/>`;
+        const words=span>label[state].length*6.6+18?label[state]:state==="lock"&&span>40?"lock":state==="stuck"&&span>90?"interrupted":state==="wait"&&span>60?"waiting":"";
+        if(words)texts+=`<text class="${solid?"on":""}" x="${x+10}" y="${y+26}">${words}</text>`;
+      });
+    }
+    if(i<cur)now=t+st[0];else if(i===cur)now=t+st[0]*part;
+    if(i<=cur)headX=x+shown;
+    if(st[0]&&f===1){ // times go under the end of a step, in a second row if they would touch
+      const last=i===n-1,left=x+w-(last?52:26),row=left<labelEnd+6?15:0;
+      s+=`<text x="${x+w}" y="${top+3*lane+8+row}" text-anchor="${last?"end":"middle"}">${t+st[0]} ms</text>`;
+      labelEnd=row?0:left+52;
+    }
+    x+=w;t+=st[0];
+  });
+  s+=texts+`<line x1="${headX}" x2="${headX}" y1="${top}" y2="${top+3*lane-8}" stroke="var(--ink)" stroke-width="2"/>`;
+  /* Watchdog: time since HIGH last fed it. */
+  const fixed=sim.mode!=="SEM",fedAt=CS_LOW+CS_HIGH,done=!fixed&&r.reset==null&&sim.pos>=n;
+  let since=done?0:fixed&&now>=fedAt?(now-fedAt)%PERIOD:FED_BEFORE+now;
+  since=Math.min(WDT,since);
+  const wy=top+3*lane+34,ww=W-L-R,boom=r.reset!=null&&sim.pos>=n;
+  s+=`<text class="name" x="0" y="${wy+13}">Watchdog</text><rect x="${L}" y="${wy}" width="${ww}" height="16" rx="4" fill="var(--grid)"/><rect x="${L}" y="${wy}" width="${Math.max(2,ww*since/WDT)}" height="16" rx="4" fill="var(--${boom?"critical":"run"})"/>`;
+  s+=`<text x="${L}" y="${wy+34}"${boom?' style="fill:var(--ink);font-weight:600;font-size:14px"':""}>${boom?"\u26A0 WATCHDOG RESET":`${Math.round(since)} of 1000 ms since HIGH last fed it`}</text>`;
+  $("simView").innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Timeline of the three tasks. The text below describes the current step.">${s}</svg>`;
+  $("simText").textContent=sim.pos===0?"Press Play, or go through it one step at a time.":r.steps[cur][6];
+  $("simWorkText").textContent=sim.work+" ms";
+  $("simPlay").textContent=sim.playing?"Pause":sim.pos>=n?"Play again":"Play";
+  $("simBack").disabled=sim.pos===0;$("simNext").disabled=sim.pos>=n;
+  for(const b of document.querySelectorAll("#simModes button"))b.setAttribute("aria-pressed",b.dataset.m===sim.mode);
+  drawSimResult();
+}
+function drawSimResult(){
+  const g=groups(),cell=v=>v==null?"never finishes":v+" ms";
+  $("simResult").innerHTML=`<thead><tr><th>Response time</th><th>HIGH<br>simulated</th><th>HIGH on the<br>real board</th><th>MED<br>simulated</th><th>LOW<br>simulated</th></tr></thead><tbody>`+MODES.map(m=>{
+    const r=simulate(m,sim.work),o=g[m+sim.work];
+    return `<tr${m===sim.mode?' style="font-weight:600"':""}><td><span class="key" style="background:var(--${m})"></span>${SHORT[m]}</td><td>${r.reset!=null?'<span class="bad">watchdog reset</span>':cell(r.high)}</td><td>${o?.reset!=null?'<span class="bad">watchdog reset</span>':o?o.high_resp.toFixed(2)+" ms":"not measured yet"}</td><td>${cell(r.med)}</td><td>${cell(r.low)}</td></tr>`}).join("")+"</tbody>";
+}
+function tick(time){
+  if(!sim.playing)return;
+  const steps=simulate(sim.mode,sim.work).steps,n=steps.length,i=Math.min(Math.floor(sim.pos),n-1);
+  const dt=Math.max(0,Math.min(.1,(time-sim.last)/1000)); // the first frame can be slightly in the past
+  sim.last=time;
+  sim.pos+=dt/(1.6+steps[i][1]*.45); // long enough to read the text of each step
+  if(Math.floor(sim.pos)>i&&i<n-1)sim.pos=i+1.0001;
+  if(sim.pos>=n){sim.pos=n;sim.playing=false}
+  drawSim();requestAnimationFrame(tick);
+}
+$("simModes").innerHTML=[["SEM","1. The bug"],["PIP","2. Fix with PIP"],["PCP","3. Fix with PCP"]].map(([m,t])=>`<button data-m="${m}">${t}</button>`).join("");
+const play=()=>{sim.playing=true;sim.last=performance.now();requestAnimationFrame(tick)};
+$("simModes").onclick=e=>{const m=e.target.dataset.m;if(!m)return;const was=sim.playing;sim.mode=m;sim.pos=0;if(!was)play();drawSim()};
+$("simWork").oninput=e=>{sim.work=+e.target.value;drawSim()};
+$("simPlay").onclick=()=>{if(sim.playing)sim.playing=false;else{if(sim.pos>=simulate(sim.mode,sim.work).steps.length)sim.pos=0;play()}drawSim()};
+$("simNext").onclick=()=>{sim.playing=false;sim.pos=Math.min(simulate(sim.mode,sim.work).steps.length,Math.floor(sim.pos+1e-6)+1);if(sim.pos%1===0&&sim.pos<simulate(sim.mode,sim.work).steps.length)sim.pos-=1e-6;drawSim()};
+$("simBack").onclick=()=>{sim.playing=false;sim.pos=Math.max(0,Math.ceil(sim.pos-1e-3)-1);if(sim.pos)sim.pos-=1e-6;drawSim()};
+$("simBoard").onclick=()=>post("/set",{mode:sim.mode,work:sim.work});
+addEventListener("resize",()=>{drawSim();draw()});
+drawSim();draw();poll();
+</script>
+</body>
+</html>
