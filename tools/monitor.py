@@ -29,13 +29,19 @@ HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE.parent / "data"
 
 MODES = {"SEM": 0, "PIP": 1, "PCP": 2}
-TEST_ORDER = ["PIP", "PCP", "SEM"]  # SEM last: it ends in a watchdog reset
-TEST_WORK = [100, 400, 700, 1000, 1300]
+TESTS = {"one": 0, "chain": 1, "deadlock": 2}
+# What "Run full test" steps through. Modes that end in a watchdog reset go last.
+PLAN = {
+    "one": (["PIP", "PCP", "SEM"], [100, 400, 700, 1000, 1300]),
+    "chain": (["PIP", "PCP", "SEM"], [100, 700, 1300]),
+    "deadlock": (["PCP", "PIP", "SEM"], [100]),
+}
 TEST_SAMPLES = 3
-MAX_WORK = 1400
+MAX_WORK = 1300
 
-TIMES = ["high_resp", "med_resp", "low_resp", "high_block", "high_wait", "high_cs", "low_cs"]
-FIELDS = ["time", "event", "mode", "med_work", "cycle"] + TIMES
+TIMES = ["high_resp", "med_resp", "low_resp", "high_block", "high_wait",
+         "high_cs", "med_cs", "low_cs"]
+FIELDS = ["time", "event", "test", "mode", "med_work", "cycle"] + TIMES + ["high_blocks"]
 PAIR = re.compile(r"(\w+)=(\S+)")
 
 
@@ -79,13 +85,14 @@ def parse(line):
     v = dict(PAIR.findall(rest))
     try:
         row = {"time": datetime.now().isoformat(timespec="milliseconds"),
-               "mode": v["mode"], "med_work": int(v["med_work"])}
-        if row["mode"] not in MODES:
+               "test": v["test"], "mode": v["mode"], "med_work": int(v["med_work"])}
+        if row["mode"] not in MODES or row["test"] not in TESTS:
             return None
         if kind == "CRASH":
             # HIGH never finished, so only its blocking time so far is known.
             return row | {"event": "watchdog_reset", "high_block": float(v["high_blocked"])}
-        return row | {"event": "cycle", "cycle": int(v["cycle"])} | {t: float(v[t]) for t in TIMES}
+        return row | {"event": "cycle", "cycle": int(v["cycle"]),
+                      "high_blocks": int(v["high_blocks"])} | {t: float(v[t]) for t in TIMES}
     except (KeyError, ValueError):
         return None
 
@@ -140,7 +147,7 @@ class Monitor:
                 self.board = None
             time.sleep(1)
 
-    def set(self, mode=None, work=None):
+    def set(self, test=None, mode=None, work=None):
         board = self.board
         if not board:
             raise RuntimeError("The board is not connected.")
@@ -149,18 +156,20 @@ class Monitor:
             text += f"w{work}\n"
         if mode is not None:
             text += f"m{MODES[mode]}\n"
+        if test is not None:
+            text += f"s{TESTS[test]}\n"
         board.send(text)
 
-    def measure(self, mode, work):
+    def measure(self, test, mode, work):
         """Wait for enough cycles. Returns False if the watchdog reset the board."""
         with self.changed:
             first = len(self.rows)
-        self.set(mode, work)
+        self.set(test, mode, work)
         end = time.monotonic() + (TEST_SAMPLES + 4) * 1.5
         with self.changed:
             while True:
                 new = [r for r in self.rows[first:]
-                       if r["mode"] == mode and r["med_work"] == work]
+                       if r["test"] == test and r["mode"] == mode and r["med_work"] == work]
                 if any(r["event"] == "watchdog_reset" for r in new):
                     return False
                 if len(new) >= TEST_SAMPLES:
@@ -168,21 +177,22 @@ class Monitor:
                 if not self.changed.wait(end - time.monotonic()):
                     raise RuntimeError(f"No data for {mode} with {work} ms of work.")
 
-    def run_test(self):
+    def run_test(self, test):
+        modes, works = PLAN[test]
         try:
-            for i, mode in enumerate(TEST_ORDER):
-                for j, work in enumerate(TEST_WORK):
-                    step = i * len(TEST_WORK) + j + 1
-                    self.test = (f"Step {step} of {len(TEST_ORDER) * len(TEST_WORK)}: "
+            for i, mode in enumerate(modes):
+                for j, work in enumerate(works):
+                    step = i * len(works) + j + 1
+                    self.test = (f"Step {step} of {len(modes) * len(works)}: "
                                  f"{mode}, {work} ms of MED work")
-                    if not self.measure(mode, work):
+                    if not self.measure(test, mode, work):
                         break
         except (RuntimeError, OSError) as e:
             self.error = f"Test stopped. {e}"
         finally:
             self.test = ""
 
-    def start_test(self):
+    def start_test(self, test):
         with self.changed:
             if self.test:
                 raise RuntimeError("The test is already running.")
@@ -190,7 +200,7 @@ class Monitor:
                 raise RuntimeError("The board is not connected.")
             self.error = ""
             self.test = "Starting"
-        threading.Thread(target=self.run_test, daemon=True).start()
+        threading.Thread(target=self.run_test, args=(test,), daemon=True).start()
 
     def state(self, since):
         with self.changed:
@@ -226,8 +236,11 @@ def make_handler(mon):
                 return self.reply(415, {"error": "expected JSON"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                test = body.get("test")
+                if test is not None and test not in TESTS:
+                    raise ValueError("unknown test")
                 if self.path == "/test":
-                    mon.start_test()
+                    mon.start_test(test or "one")
                 elif self.path == "/set":
                     mode, work = body.get("mode"), body.get("work")
                     if mode is not None and mode not in MODES:
@@ -236,7 +249,7 @@ def make_handler(mon):
                         raise ValueError(f"work must be 0 to {MAX_WORK} ms")
                     if mon.test:
                         raise RuntimeError("Wait until the test has finished.")
-                    mon.set(mode, work)
+                    mon.set(test, mode, work)
                 else:
                     return self.reply(404, {"error": "not found"})
                 self.reply(200, {"ok": True})

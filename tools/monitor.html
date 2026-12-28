@@ -6,9 +6,9 @@
 <title>Mars Pathfinder priority inversion</title>
 <style>
 :root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
---SEM:#f47230;--PIP:#257de0;--PCP:#00b894;--critical:#dc3c3d;--lock:#6a4ce2;--run:#666}
+--SEM:#f47230;--PIP:#257de0;--PCP:#00b894;--critical:#dc3c3d;--lock:#6a4ce2;--lockB:#f2a600;--run:#666}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
---grid:#303030;--axis:#474747;--SEM:#e76624;--PIP:#338ced;--PCP:#00a888;--lock:#9887ef;--run:#9c9c9c}}
+--grid:#303030;--axis:#474747;--SEM:#e76624;--PIP:#338ced;--PCP:#00a888;--lock:#9887ef;--lockB:#d28e05;--run:#9c9c9c}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
@@ -43,7 +43,7 @@ th{color:var(--ink2);font-weight:500;vertical-align:bottom}th:first-child,td:fir
 input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
 #simView,#line{overflow-x:auto}#simView svg,#line svg{min-width:560px}
 #simText{font-size:17px;line-height:1.45;min-height:75px;max-width:68ch;margin-top:10px}
-#simView svg text.on{fill:#fff;font-weight:600}#simView svg text.name{fill:var(--ink);font-size:14px;font-weight:600}
+#simView svg text.on{fill:#fff;font-weight:600}#simView svg text.onB{fill:#0b0b0b;font-weight:600}#simView svg text.name{fill:var(--ink);font-size:14px;font-weight:600}
 @media (prefers-color-scheme:dark){#simView svg text.on{fill:#0b0b0b}}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface);font-size:13px;padding:7px 10px;border-radius:7px;display:none;z-index:2;white-space:pre-line}
 </style>
@@ -53,12 +53,17 @@ input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
 <h1>Mars Pathfinder priority inversion</h1>
 <p class="sub">In 1997 the Pathfinder lander kept resetting itself on Mars. See why it happened, how two protocols fix it, and what a real board measures.</p>
 
+<div class="bar">
+  <div class="grp"><span>Test</span><div class="seg" id="tests"></div></div>
+</div>
+<p id="testText" class="sub" style="margin-top:8px;min-height:46px"></p>
+
 <section id="sim">
   <h2>Simulation</h2>
-  <p class="sub">Three tasks share one processor. HIGH and LOW also share one lock. The bars are not drawn to scale, but the times are exact.</p>
+  <p class="sub">Three tasks share one processor. The bars are not drawn to scale, but the times are exact.</p>
   <div class="bar" style="margin-top:14px">
     <div class="seg" id="simModes"></div>
-    <div><label for="simWork">MED work: <span id="simWorkText"></span></label><input type="range" id="simWork" min="100" max="1400" step="100" value="700"></div>
+    <div><label for="simWork">MED work: <span id="simWorkText"></span></label><input type="range" id="simWork" min="100" max="1300" step="100" value="700"></div>
   </div>
   <div id="simView"></div>
   <p id="simText" aria-live="polite"></p>
@@ -81,6 +86,12 @@ input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
 <p id="status" role="status">Connecting to the board…</p>
 
 <section>
+  <h2>PIP against PCP</h2>
+  <p class="sub" id="duelText"></p>
+  <div class="cols" id="duel" style="margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))"></div>
+</section>
+
+<section>
   <div class="head">
     <div><h2>Response time of each task</h2><p class="sub">From the moment the task should start until it has finished.</p></div>
     <div><label class="sub" for="pick" style="font-size:13px">Compare at MED work </label><select id="pick"></select></div>
@@ -91,13 +102,13 @@ input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
 
 <section>
   <h2>Critical section of each task</h2>
-  <p class="sub">How long the task held the shared lock. The code inside takes 1 ms for HIGH and 4 ms for LOW; anything above that is time spent interrupted while holding it.</p>
+  <p class="sub" id="csText"></p>
   <div class="cols" id="cs" style="margin-top:16px"></div>
 </section>
 
-<section>
+<section id="lineCard">
   <h2>HIGH task as MED gets busier</h2>
-  <p class="sub">With the bug, HIGH waits for work that has nothing to do with it. With PIP and PCP the two lines lie on top of each other.</p>
+  <p class="sub">With the bug, HIGH waits for work that has nothing to do with it. With PIP and PCP its response time does not depend on MED's work.</p>
   <div id="line"></div>
 </section>
 
@@ -112,6 +123,17 @@ input[type=range]{width:220px;height:38px;accent-color:var(--ink)}
 const NAMES={SEM:"Bug (no protocol)",PIP:"PIP (priority inheritance)",PCP:"PCP (priority ceiling)"};
 const SHORT={SEM:"Bug",PIP:"PIP",PCP:"PCP"},MODES=["SEM","PIP","PCP"];
 const TASKS=[["high","HIGH: bus manager",125],["med","MED: communications",1500],["low","LOW: weather task",1500]];
+const TESTS={
+ one:{name:"One lock",text:"The Pathfinder bug. LOW holds the only lock when HIGH needs it, and MED keeps LOW from finishing. PIP and PCP fix it equally well.",
+  cs:"How long the task held the lock. The code inside takes 1 ms for HIGH and 4 ms for LOW; anything above that is time spent interrupted while holding it.",
+  duel:"With a single lock there is nothing to choose between them: HIGH is blocked once, for one critical section of LOW."},
+ chain:{name:"Two locks",text:"HIGH needs lock A, held by LOW, and then lock B, held by MED. With PIP, HIGH is blocked twice in a row. With PCP it is blocked only once.",
+  cs:"How long the task held a lock. The code inside takes 2 ms for HIGH and 20 ms each for MED and LOW; anything above that is time spent interrupted while holding it.",
+  duel:"PIP makes HIGH wait for a critical section of LOW and then for one of MED. Under PCP, MED could not take its lock while LOW held the other one, so there is only one wait."},
+ deadlock:{name:"Deadlock",text:"LOW takes lock A and then B. HIGH takes B and then A. With PIP each ends up waiting for the other forever. With PCP that cannot happen.",
+  cs:"How long the task held a lock. The code inside takes 2 ms for HIGH and 20 ms for LOW.",
+  duel:"Inheriting a priority does not help when two tasks wait for each other. PCP prevents it, because HIGH cannot start while LOW holds a lock that HIGH may need."}};
+let test="one";
 const HIGH_DEADLINE=125,$=id=>document.getElementById(id);
 const rows=[];let picked=null,busy=false,note="",workDirty=0;
 const ms=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
@@ -119,20 +141,21 @@ const ms=v=>v>=100?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2);
 function groups(){
   const g={};
   for(const r of rows){
+    if(r.test!==test)continue;
     const k=r.mode+r.med_work,o=g[k]??={mode:r.mode,work:r.med_work,n:0,reset:null};
     if(r.event==="watchdog_reset"){o.reset=r.high_block;continue}
     o.n++;
-    for(const f of ["high_resp","med_resp","low_resp","high_block","high_cs","low_cs"])o[f]=Math.max(o[f]??0,r[f]);
+    for(const f of ["high_resp","med_resp","low_resp","high_block","high_cs","med_cs","low_cs","high_blocks"])o[f]=Math.max(o[f]??0,r[f]);
   }
   return g;
 }
-function bars(field,g,max,none){
-  return MODES.map(m=>{
+function bars(field,g,max,none,modes=MODES,unit=" ms"){
+  return modes.map(m=>{
     const o=g[m+picked],v=o?.[field];let mark="",text;
     if(none)text="never uses the lock";
-    else if(v!=null){mark=`<div class="fill" style="width:${Math.max(.5,v/max*62)}%;background:var(--${m})"></div>`;text=ms(v)+" ms"}
+    else if(v!=null){mark=`<div class="fill" style="width:${Math.max(.5,v/max*62)}%;background:var(--${m})"></div>`;text=unit?ms(v)+unit:v+(v===1?" time":" times")}
     else text=o?.reset!=null?'<span class="bad">watchdog reset</span>':"not measured yet";
-    return `<div class="row" data-tip="${NAMES[m]}\n${none||v==null?(o?.reset!=null&&!none?"HIGH was blocked for "+ms(o.reset)+" ms, then the board reset":"No value"):v.toFixed(3)+" ms, worst of "+o.n+" cycles"}"><span>${SHORT[m]}</span><div class="track">${mark}<span class="val">${text}</span></div></div>`;
+    return `<div class="row" data-tip="${NAMES[m]}\n${none||v==null?(o?.reset!=null&&!none?"HIGH was blocked for "+ms(o.reset)+" ms, then the board reset":"No value"):(unit?v.toFixed(3)+unit:v+" times")+", worst of "+o.n+" cycles"}"><span>${SHORT[m]}</span><div class="track">${mark}<span class="val">${text}</span></div></div>`;
   }).join("");
 }
 function lineChart(g){
@@ -140,11 +163,11 @@ function lineChart(g){
   const pts=m=>Object.values(g).filter(o=>o.mode===m&&o.n).sort((a,b)=>a.work-b.work);
   const all=MODES.flatMap(pts);
   if(!all.length)return '<p class="empty">No measurements yet.</p>';
-  const xm=1400,top=Math.max(200,...all.map(o=>o.high_resp)),step=top>800?250:top>400?200:top>200?100:50,ym=Math.ceil(top/step)*step;
+  const xm=1300,top=Math.max(200,...all.map(o=>o.high_resp)),step=top>800?250:top>400?200:top>200?100:50,ym=Math.ceil(top/step)*step;
   const x=v=>L+v/xm*(W-L-R),y=v=>H-B-v/ym*(H-T-B);
   let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Response time of the HIGH task against MED work, for the bug, PIP and PCP. Values are in the table below.">`;
   for(let v=0;v<=ym;v+=step)s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--${v?"grid":"axis"})"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
-  for(let v=0;v<=xm;v+=200)s+=`<text x="${x(v)}" y="${H-B+18}" text-anchor="middle">${v}</text>`;
+  for(let v=0;v<=xm;v+=100*(W>700?1:2))s+=`<text x="${x(v)}" y="${H-B+18}" text-anchor="middle">${v}</text>`;
   s+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">MED work (ms)</text>`;
   s+=`<line x1="${L}" x2="${W-R}" y1="${y(HIGH_DEADLINE)}" y2="${y(HIGH_DEADLINE)}" stroke="var(--ink2)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${W-R+8}" y="${y(HIGH_DEADLINE)+4}">Deadline, 125 ms</text>`;
   for(const m of MODES){
@@ -155,28 +178,30 @@ function lineChart(g){
   const bug=pts("SEM"),fix=[...pts("PIP"),...pts("PCP")].sort((a,b)=>b.work-a.work)[0];
   const reset=Object.values(g).filter(o=>o.mode==="SEM"&&o.reset!=null).sort((a,b)=>a.work-b.work)[0];
   if(bug.length){const o=bug.at(-1);s+=`<text x="${x(o.work)+12}" y="${y(o.high_resp)+4}">Bug${reset?`, watchdog reset at ${reset.work} ms`:""}</text>`}
-  if(fix)s+=`<text x="${Math.max(x(fix.work)+12,W-R+8)}" y="${y(fix.high_resp)-2}">${pts("PIP").length&&pts("PCP").length?"PIP and PCP":SHORT[fix.mode]}</text>`;
+  if(fix)s+=`<text x="${Math.max(x(fix.work)+12,W-R+8)}" y="${y(fix.high_resp)-2}">${["PIP","PCP"].filter(m=>pts(m).length).map(m=>SHORT[m]+" "+Math.round(pts(m).at(-1).high_resp)).join(", ")} ms</text>`;
   return s+"</svg>";
 }
 function table(g){
   const list=Object.values(g).sort((a,b)=>MODES.indexOf(a.mode)-MODES.indexOf(b.mode)||a.work-b.work);
   if(!list.length)return '<p class="empty">No measurements yet.</p>';
   const c=(o,f)=>o[f]==null?"–":o[f].toFixed(3);
-  return `<table><thead><tr><th>Lock</th><th>MED work</th><th>HIGH response</th><th>MED response</th><th>LOW response</th><th>HIGH blocked</th><th>HIGH critical<br>section</th><th>LOW critical<br>section</th><th>Cycles</th><th>Result</th></tr></thead><tbody>`+
-  list.map(o=>`<tr><td><span class="key" style="background:var(--${o.mode})"></span>${SHORT[o.mode]}</td><td>${o.work}</td><td>${c(o,"high_resp")}</td><td>${c(o,"med_resp")}</td><td>${c(o,"low_resp")}</td><td>${o.reset!=null&&!o.n?"&gt; "+o.reset.toFixed(3):c(o,"high_block")}</td><td>${c(o,"high_cs")}</td><td>${c(o,"low_cs")}</td><td>${o.n}</td><td>${o.reset!=null?'<span class="bad">Watchdog reset</span>':o.high_resp>HIGH_DEADLINE?'<span class="bad">HIGH missed deadline</span>':"All on time"}</td></tr>`).join("")+"</tbody></table>";
+  return `<table><thead><tr><th>Lock</th><th>MED work</th><th>HIGH response</th><th>MED response</th><th>LOW response</th><th>HIGH blocked</th><th>HIGH critical<br>section</th><th>MED critical<br>section</th><th>LOW critical<br>section</th><th>Times HIGH<br>blocked</th><th>Cycles</th><th>Result</th></tr></thead><tbody>`+
+  list.map(o=>`<tr><td><span class="key" style="background:var(--${o.mode})"></span>${SHORT[o.mode]}</td><td>${o.work}</td><td>${c(o,"high_resp")}</td><td>${c(o,"med_resp")}</td><td>${c(o,"low_resp")}</td><td>${o.reset!=null&&!o.n?"&gt; "+o.reset.toFixed(3):c(o,"high_block")}</td><td>${c(o,"high_cs")}</td><td>${test==="chain"?c(o,"med_cs"):"–"}</td><td>${c(o,"low_cs")}</td><td>${o.high_blocks??"–"}</td><td>${o.n}</td><td>${o.reset!=null?'<span class="bad">Watchdog reset</span>':o.high_resp>HIGH_DEADLINE?'<span class="bad">HIGH missed deadline</span>':"All on time"}</td></tr>`).join("")+"</tbody></table>";
 }
 function draw(){
-  const g=groups(),works=[...new Set(rows.map(r=>r.med_work))].sort((a,b)=>a-b);
+  const g=groups(),works=[...new Set(rows.filter(r=>r.test===test).map(r=>r.med_work))].sort((a,b)=>a-b);
   if(!draw.manual){ // the busiest setting that every measured mode survived
     const ok=works.filter(w=>MODES.every(m=>g[m+w]?.n));
-    picked=ok.at(-1)??rows.at(-1)?.med_work??null;
+    picked=ok.at(-1)??works.at(-1)??null;
   }
   $("pick").innerHTML=works.map(w=>`<option value="${w}"${w===picked?" selected":""}>${w} ms</option>`).join("")||"<option>–</option>";
   const max=f=>Math.max(1,...MODES.flatMap(m=>f.map(k=>g[m+picked]?.[k]??0)));
-  const rm=max(["high_resp","med_resp","low_resp"]),cm=max(["high_cs","low_cs"]);
+  const rm=max(["high_resp","med_resp","low_resp"]),cm=max(["high_cs","med_cs","low_cs"]),two=["PIP","PCP"];
+  const dm=Math.max(1,...two.map(m=>g[m+picked]?.high_resp??0));
+  $("duel").innerHTML=`<div><h3>HIGH response</h3>${bars("high_resp",g,dm,false,two)}</div><div><h3>How often HIGH was blocked</h3>${bars("high_blocks",g,2,false,two,"")}</div>`;
   $("resp").innerHTML=TASKS.map(([k,n])=>`<div><h3>${n}</h3>${bars(k+"_resp",g,rm)}</div>`).join("");
-  $("cs").innerHTML=TASKS.map(([k,n])=>`<div><h3>${n}</h3>${bars(k+"_cs",g,cm,k==="med")}</div>`).join("");
-  $("line").innerHTML=lineChart(g);$("table").innerHTML=table(g);drawSimResult();
+  $("cs").innerHTML=TASKS.map(([k,n])=>`<div><h3>${n}</h3>${bars(k+"_cs",g,cm,k==="med"&&test!=="chain")}</div>`).join("");
+  $("lineCard").hidden=test==="deadlock";if(test!=="deadlock")$("line").innerHTML=lineChart(g);$("table").innerHTML=table(g);drawSimResult();
 }
 function status(s){
   const last=rows.at(-1);busy=!!s.test;
@@ -185,7 +210,7 @@ function status(s){
   $("run").textContent=busy?"Test running…":"Run full test";
   if(last&&document.activeElement!==$("work")&&Date.now()>workDirty)$("work").value=last.med_work;
   $("file").textContent=s.file;
-  $("status").innerHTML=!s.connected?"<b>Board not connected.</b> Check the USB cable and the power switch.":busy?`<b>${s.test}</b>`:s.error||note||(last?`<b>Connected.</b> Now running ${NAMES[last.mode]} with ${last.med_work} ms of MED work.`:"<b>Connected.</b> Waiting for the first cycle.");
+  $("status").innerHTML=!s.connected?"<b>Board not connected.</b> Check the USB cable and the power switch.":busy?`<b>${s.test}</b>`:s.error||note||(last?`<b>Connected.</b> Now running ${NAMES[last.mode]} with ${last.med_work} ms of MED work in the test “${TESTS[last.test].name}”.`:"<b>Connected.</b> Waiting for the first cycle.");
 }
 async function poll(){
   try{
@@ -201,10 +226,10 @@ async function post(path,body){
   note=r.error||"";
 }
 $("modes").innerHTML=MODES.map(m=>`<button data-m="${m}" aria-pressed="false">${SHORT[m]}</button>`).join("");
-$("modes").onclick=e=>{const m=e.target.dataset.m;if(m)post("/set",{mode:m})};
-$("work").innerHTML=Array.from({length:15},(_,i)=>`<option value="${i*100}">${i*100} ms</option>`).join("");
-$("work").onchange=e=>{workDirty=Date.now()+4000;post("/set",{work:+e.target.value});e.target.blur()};
-$("run").onclick=()=>{draw.manual=false;post("/test",{})};
+$("modes").onclick=e=>{const m=e.target.dataset.m;if(m)post("/set",{test,mode:m})};
+$("work").innerHTML=Array.from({length:14},(_,i)=>`<option value="${i*100}">${i*100} ms</option>`).join("");
+$("work").onchange=e=>{workDirty=Date.now()+4000;post("/set",{test,work:+e.target.value});e.target.blur()};
+$("run").onclick=()=>{draw.manual=false;post("/test",{test})};
 $("pick").onchange=e=>{picked=+e.target.value;draw.manual=true;draw()};
 $("legend").innerHTML=MODES.map(m=>`<span><span class="key" style="background:var(--${m})"></span>${NAMES[m]}</span>`).join("");
 document.addEventListener("mousemove",e=>{
@@ -215,48 +240,106 @@ document.addEventListener("mousemove",e=>{
 });
 
 /* ---------- Simulation: same numbers as the firmware ---------- */
-const CS_LOW=4,CS_HIGH=1,PERIOD=125,WDT=1000,FED_BEFORE=PERIOD-CS_HIGH; // last fed 124 ms before the cycle starts
+const PERIOD=125,WDT=1000;
 const sim={mode:"SEM",work:700,pos:0,playing:false,last:0};
-/* A step: [ms, drawn width, HIGH, MED, LOW, LOW's priority, text]. States: run, lock, wait, ready, "" */
+/* A step: [ms, drawn width, HIGH, MED, LOW, LOW's priority, text, MED's priority]. */
+const LABEL={run:["running","runs"],lock:["holds the lock","lock"],wait:["waiting for the lock","waiting"],stuck:["interrupted, keeps the lock","interrupted"],
+ ready:["ready, cannot run","ready"],A:["holds A","A"],B:["holds B","B"],AB:["holds A and B","A+B"],seq:["A, then B","A, B"],
+ waitA:["waiting for A","waits"],waitB:["waiting for B","waits"],stuckA:["interrupted, keeps A","keeps A"],stuckB:["interrupted, keeps B","keeps B"],
+ BwaitA:["has B, waits for A","waits for A"],AwaitB:["has A, waits for B","waits for B"]};
+const FILL={run:"run",lock:"lock",A:"lock",AB:"lock",seq:"lock",B:"lockB"};
+const EDGE={stuck:"lock",stuckA:"lock",AwaitB:"lock",stuckB:"lockB",BwaitA:"lockB"};
+/* Time when the last task ends. HIGH interrupts it every 125 ms after its first release. */
+function lastEnd(work,first,cost){let e=work,old;do{old=e;e=work+Math.min(Math.floor((e-first)/PERIOD),11)*cost}while(e!==old);return e}
+
 function simulate(mode,C){
-  const wide=2+5*C/1400,out=C+CS_LOW+CS_HIGH;
-  let steps,high,med,low,reset=null;
-  if(mode==="SEM"){
-    high=low=out;med=C;
-    if(FED_BEFORE+out>WDT)reset=WDT-FED_BEFORE;
-    steps=[[0,1,"","","lock","low","LOW takes the lock to write its weather data."],
-      [0,1.4,"wait","","lock","low","HIGH wakes up and needs the same lock. LOW has it, so HIGH must wait."]];
-    if(reset!=null){
-      high=med=low=null;
-      steps.push([reset,wide,"wait","run","stuck","low",`MED wakes up. It outranks LOW, so LOW cannot finish and HIGH stays stuck. After ${reset} ms nobody has fed the watchdog for 1 second, and it resets the board. This is the Pathfinder bug.`]);
-    }else steps.push([C,wide,"wait","run","stuck","low",`MED wakes up. It outranks LOW, so LOW cannot finish. HIGH now waits ${C} ms for MED, a task that never uses the lock. This is priority inversion.`],
-      [CS_LOW,2,"wait","","lock","low","MED is done. LOW can finally finish its 4 ms and give the lock back."],
-      [CS_HIGH,1.4,"lock","","","low",`HIGH gets the lock at last and feeds the watchdog, ${out} ms after it should have started. Its deadline was ${PERIOD} ms${out>PERIOD?", so it is late":""}.`]);
-  }else{
-    let R=out,old;do{old=R;R=out+Math.min(Math.floor(R/PERIOD),11)*CS_HIGH}while(R!==old); // HIGH interrupts MED every 125 ms
-    high=CS_LOW+CS_HIGH;med=low=R;
-    const medStep=[R-high,wide,"ticks","run","","low",`Now MED does its long work. HIGH still interrupts it every ${PERIOD} ms to feed the watchdog, so the board never resets.`];
-    steps=mode==="PIP"?[[0,1,"","","lock","low","LOW takes the lock to write its weather data."],
+  const wide=2+4*C/1300,first=test==="one"?0:4,cost=test==="one"?1:2; // HIGH's first release, and its own work
+  const resetAt=first+WDT-(PERIOD-cost); // HIGH fed the watchdog one period earlier
+  let steps,high=null,end;
+  const long=(from,extra="")=>{end=lastEnd(from+C,first,cost);return [end-from,wide,"ticks","run","","low",`Now MED does its long work.${extra} HIGH still interrupts it every 125 ms to feed the watchdog, so the board never resets.`]};
+  if(test==="one"){
+    if(mode==="SEM"){high=C+5;steps=[
+      [0,1,"","","lock","low","LOW takes the lock to write its weather data."],
+      [0,1.4,"wait","","lock","low","HIGH wakes up and needs the same lock. LOW has it, so HIGH must wait."],
+      [C,wide,"wait","run","stuck","low",`MED wakes up. It outranks LOW, so LOW cannot finish. HIGH now waits ${C} ms for MED, a task that never uses the lock. This is priority inversion.`],
+      [4,2,"wait","","lock","low","MED is done. LOW can finally finish its 4 ms and give the lock back."],
+      [1,1.4,"lock","","","low",`HIGH gets the lock at last and feeds the watchdog, ${high} ms after it should have started. Its deadline was 125 ms${high>PERIOD?", so it is late":""}.`]];
+    }else{high=5;steps=mode==="PIP"?[
+      [0,1,"","","lock","low","LOW takes the lock to write its weather data."],
       [0,1.4,"wait","","lock","high","HIGH wakes up and needs the lock, so it waits. LOW now inherits HIGH's priority."],
-      [CS_LOW,2,"wait","ready","lock","high","MED wakes up, but LOW now outranks it. LOW finishes its 4 ms without being interrupted."],
-      [CS_HIGH,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH runs at once and feeds the watchdog after only 5 ms."],medStep]
-    :[[0,1,"","","lock","high","LOW takes the lock and is raised to the ceiling at once: the highest priority of any task that uses this lock."],
-      [CS_LOW,2,"ready","ready","lock","high","HIGH and MED wake up, but neither can start. LOW finishes its 4 ms without being interrupted."],
-      [CS_HIGH,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH starts, finds the lock free and never has to wait for it."],medStep];
+      [4,2,"wait","ready","lock","high","MED wakes up, but LOW now outranks it. LOW finishes its 4 ms without being interrupted."],
+      [1,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH runs at once and feeds the watchdog after only 5 ms."],long(5)]:[
+      [0,1,"","","lock","high","LOW takes the lock and is raised to the ceiling at once: the highest priority of any task that uses this lock."],
+      [4,2,"ready","ready","lock","high","HIGH and MED wake up, but neither can start. LOW finishes its 4 ms without being interrupted."],
+      [1,1.4,"lock","ready","","low","LOW gives the lock back and drops to its own priority. HIGH starts, finds the lock free and never has to wait for it."],long(5)]}
+  }else if(test==="chain"){
+    if(mode==="SEM"){high=C+38;steps=[
+      [2,1.2,"","","A","low","LOW takes lock A."],
+      [2,1.2,"","B","stuckA","low","MED wakes up, interrupts LOW and takes lock B."],
+      [18,2,"waitA","B","stuckA","low","HIGH wakes up and needs lock A. LOW has it but cannot run, because MED outranks it."],
+      [C,wide,"waitA","run","stuckA","low",`MED gives lock B back and does its ${C} ms of other work. HIGH is still stuck behind it. This is the Pathfinder bug again.`],
+      [18,2,"waitA","","A","low","MED is done, so LOW can finish with lock A."],
+      [2,1.4,"seq","","","low",`HIGH gets lock A, then lock B, and finishes ${high} ms after it woke up.`]];
+    }else if(mode==="PIP"){high=38;steps=[
+      [2,1.2,"","","A","low","LOW takes lock A."],
+      [2,1.2,"","B","stuckA","low","MED wakes up, interrupts LOW and takes lock B. PIP allows this, because nobody is waiting for A yet."],
+      [18,2.2,"waitA","stuckB","A","high","HIGH wakes up and needs lock A. LOW inherits HIGH's priority and finishes. This is the first time HIGH is blocked."],
+      [1,1,"A","stuckB","","low","HIGH gets lock A and does its first piece of work."],
+      [18,2.2,"waitB","B","","low","Now HIGH needs lock B, and MED still has it. MED inherits HIGH's priority and finishes. HIGH is blocked a second time.","high"],
+      [1,1,"B","ready","","low","HIGH gets lock B and finishes, 38 ms after it woke up. The two waits have added up: this is chained blocking."],long(42)];
+    }else{high=18;steps=[
+      [2,1.2,"","","A","high","LOW takes lock A and is raised to its ceiling at once, the priority of HIGH."],
+      [2,1.2,"","ready","A","high","MED wakes up but cannot interrupt LOW, so it cannot take lock B. This is where PCP avoids the second wait."],
+      [16,2.2,"ready","ready","A","high","HIGH wakes up and waits for LOW to finish. This is the only time HIGH is blocked."],
+      [2,1.4,"seq","ready","","low","HIGH finds both locks free and finishes 18 ms after it woke up, 20 ms sooner than with PIP."],
+      [20,2.2,"","B","","low","Only now does MED take lock B.","high"],long(42)];
+    }
+  }else{
+    const frozen=t=>[Infinity,3,"BwaitA","","AwaitB",mode==="PIP"?"high":"low",t];
+    if(mode==="SEM")steps=[
+      [2,1.2,"","","A","low","LOW takes lock A. Later it will also need lock B."],
+      [2,1.2,"","run","stuckA","low","MED wakes up and interrupts LOW."],
+      [1,1.2,"B","ready","stuckA","low","HIGH wakes up and takes lock B. It will also need lock A."],
+      [C-2,wide,"BwaitA","run","stuckA","low","HIGH now needs lock A, but LOW has it. HIGH waits and keeps lock B, while MED runs."],
+      [8,1.4,"BwaitA","","A","low","LOW continues with lock A."],
+      frozen("LOW now needs lock B, but HIGH has it. Each waits for the other forever: a deadlock.")];
+    else if(mode==="PIP")steps=[
+      [2,1.2,"","","A","low","LOW takes lock A. Later it will also need lock B."],
+      [2,1.2,"","run","stuckA","low","MED wakes up and interrupts LOW."],
+      [1,1.2,"B","ready","stuckA","low","HIGH wakes up and takes lock B. It will also need lock A."],
+      [8,1.6,"BwaitA","ready","A","high","HIGH now needs lock A, but LOW has it. LOW inherits HIGH's priority and continues."],
+      [C-2,wide,"BwaitA","run","AwaitB","high","LOW now needs lock B, but HIGH has it. Each waits for the other. A higher priority does not help, so only MED still runs."],
+      frozen("MED is done too and nothing can move any more: a deadlock.")];
+    else{high=18;steps=[
+      [2,1.2,"","","A","high","LOW takes lock A and is raised to its ceiling at once, the priority of HIGH."],
+      [2,1.2,"","ready","A","high","MED wakes up but cannot interrupt LOW."],
+      [6,1.6,"ready","ready","A","high","HIGH wakes up but cannot start either. So it cannot take lock B, and the deadlock is avoided."],
+      [10,1.8,"ready","ready","AB","high","LOW finds lock B free, finishes its work and gives both locks back."],
+      [2,1.4,"AB","ready","","low","HIGH takes both locks without waiting and finishes 18 ms after it woke up."],long(22)]}
   }
-  return {steps,high,med,low,reset};
+  /* Without a fix the watchdog may end it early. */
+  const total=steps.reduce((a,s)=>a+s[0],0),fixed=steps.some(s=>s[2]==="ticks");
+  let reset=null;
+  if(!fixed&&total>resetAt){
+    let t=0,i=0;while(t+steps[i][0]<resetAt)t+=steps[i++][0];
+    steps=steps.slice(0,i+1);steps[i]=[...steps[i]];steps[i][0]=resetAt-t;
+    steps[i][6]+=` After ${resetAt-first} ms nobody has fed the watchdog for 1 second, and it resets the board.`;
+    reset=resetAt;high=null;
+  }
+  const later=test==="one"?0:2; // MED wakes up this much after LOW
+  const medEnd=fixed?end:test==="one"?C:test==="chain"?C+22:mode==="PIP"?C+11:C+3,lowEnd=fixed?end:total;
+  return {steps,high,med:reset&&medEnd>=reset?null:medEnd-later,low:reset?null:lowEnd,reset,first,since:WDT-resetAt,fedAt:high==null?null:first+high,fixed};
 }
 function drawSim(){
   const r=simulate(sim.mode,sim.work),n=r.steps.length;
   sim.pos=Math.min(sim.pos,n);
   const cur=Math.min(Math.floor(sim.pos),n-1),part=sim.pos-cur; // part of the current step already played
   const W=Math.max(560,$("simView").clientWidth||900),L=138,R=6,H=262,lane=56,top=8,total=r.steps.reduce((a,s)=>a+s[1],0),scale=(W-L-R)/total;
-  const label={run:"running",lock:"holds the lock",wait:"waiting for the lock",ready:"ready, cannot run",stuck:"interrupted, keeps the lock"};
   let texts="";
   let s="",x=L,t=0,now=0,headX=L,labelEnd=0;
   const lanes=["HIGH","MED","LOW"];
   lanes.forEach((name,i)=>{
-    const y=top+i*lane,prio=i===2?(r.steps[cur][5]==="high"?"priority: raised to HIGH":"priority: low"):i?"priority: medium":"priority: high";
+    const y=top+i*lane,prio=i===2?(r.steps[cur][5]==="high"?"priority: raised to HIGH":"priority: low"):i?(r.steps[cur][7]?"priority: raised to HIGH":"priority: medium"):"priority: high";
     s+=`<text class="name" x="0" y="${y+18}">${name}</text><text x="0" y="${y+35}">${prio}</text><line x1="${L}" x2="${W-R}" y1="${y+44}" y2="${y+44}" stroke="var(--grid)"/>`;
   });
   r.steps.forEach((st,i)=>{
@@ -264,13 +347,13 @@ function drawSim(){
     if(shown>0){
       [2,3,4].forEach((k,j)=>{
         const y=top+j*lane,state=st[k];if(!state)return;
-        if(state==="ticks"){const c=Math.floor((CS_LOW+CS_HIGH+st[0])/PERIOD);for(let q=1;q<=c;q++){const tx=x+w*q/(c+1);if(tx-x<shown-4)s+=`<rect x="${tx}" y="${y+4}" width="4" height="34" rx="1.5" fill="var(--lock)"/>`}return}
-        const solid=state==="run"||state==="lock",fill=state==="lock"?"var(--lock)":state==="run"?"var(--run)":"var(--grid)";
+        if(state==="ticks"){const c=Math.floor((t+st[0]-r.first)/PERIOD);for(let q=1;q<=c;q++){const tx=x+w*q/(c+1);if(tx-x<shown-4)s+=`<rect x="${tx}" y="${y+4}" width="4" height="34" rx="1.5" fill="var(--lock)"/>`}return}
+        const solid=FILL[state],fill=`var(--${solid||"grid"})`,edge=EDGE[state],[full,short]=LABEL[state];
         if(r.steps[i-1]?.[k]===state)return; // drawn as one block with the step before
         let span=shown;for(let q=i+1;q<n&&r.steps[q][k]===state;q++)span+=r.steps[q][1]*scale*(q<cur?1:q===cur?part:0);
-        s+=`<rect x="${x+1}" y="${y+4}" width="${Math.max(0,span-2)}" height="34" rx="4" fill="${fill}"${state==="stuck"?' stroke="var(--lock)" stroke-width="2"':""}/>`;
-        const words=span>label[state].length*6.6+18?label[state]:state==="lock"&&span>40?"lock":state==="stuck"&&span>90?"interrupted":state==="wait"&&span>60?"waiting":"";
-        if(words)texts+=`<text class="${solid?"on":""}" x="${x+10}" y="${y+26}">${words}</text>`;
+        s+=`<rect x="${x+1}" y="${y+4}" width="${Math.max(0,span-2)}" height="34" rx="4" fill="${fill}"${edge?` stroke="var(--${edge})" stroke-width="2"`:""}/>`;
+        const fits=w=>span>w.length*(solid?7:6.6)+16,words=fits(full)?full:fits(short)?short:"";
+        if(words)texts+=`<text class="${solid==="lockB"?"onB":solid?"on":""}" x="${x+10}" y="${y+26}">${words}</text>`;
       });
     }
     if(i<cur)now=t+st[0];else if(i===cur)now=t+st[0]*part;
@@ -284,8 +367,8 @@ function drawSim(){
   });
   s+=texts+`<line x1="${headX}" x2="${headX}" y1="${top}" y2="${top+3*lane-8}" stroke="var(--ink)" stroke-width="2"/>`;
   /* Watchdog: time since HIGH last fed it. */
-  const fixed=sim.mode!=="SEM",fedAt=CS_LOW+CS_HIGH,done=!fixed&&r.reset==null&&sim.pos>=n;
-  let since=done?0:fixed&&now>=fedAt?(now-fedAt)%PERIOD:FED_BEFORE+now;
+  const n1=r.fedAt!=null&&now>=r.fedAt-1e-9&&(r.fixed||sim.pos>=n);
+  let since=n1?(now-r.fedAt)%PERIOD:r.since+now;
   since=Math.min(WDT,since);
   const wy=top+3*lane+34,ww=W-L-R,boom=r.reset!=null&&sim.pos>=n;
   s+=`<text class="name" x="0" y="${wy+13}">Watchdog</text><rect x="${L}" y="${wy}" width="${ww}" height="16" rx="4" fill="var(--grid)"/><rect x="${L}" y="${wy}" width="${Math.max(2,ww*since/WDT)}" height="16" rx="4" fill="var(--${boom?"critical":"run"})"/>`;
@@ -299,10 +382,10 @@ function drawSim(){
   drawSimResult();
 }
 function drawSimResult(){
-  const g=groups(),cell=v=>v==null?"never finishes":v+" ms";
+  const g=groups(),cell=v=>v==null?"never":v+" ms";
   $("simResult").innerHTML=`<thead><tr><th>Response time</th><th>HIGH<br>simulated</th><th>HIGH on the<br>real board</th><th>MED<br>simulated</th><th>LOW<br>simulated</th></tr></thead><tbody>`+MODES.map(m=>{
     const r=simulate(m,sim.work),o=g[m+sim.work];
-    return `<tr${m===sim.mode?' style="font-weight:600"':""}><td><span class="key" style="background:var(--${m})"></span>${SHORT[m]}</td><td>${r.reset!=null?'<span class="bad">watchdog reset</span>':cell(r.high)}</td><td>${o?.reset!=null?'<span class="bad">watchdog reset</span>':o?o.high_resp.toFixed(2)+" ms":"not measured yet"}</td><td>${cell(r.med)}</td><td>${cell(r.low)}</td></tr>`}).join("")+"</tbody>";
+    return `<tr${m===sim.mode?' style="font-weight:600"':""}><td><span class="key" style="background:var(--${m})"></span>${SHORT[m]}</td><td>${r.reset!=null?'<span class="bad">reset</span>':cell(r.high)}</td><td>${o?.reset!=null?'<span class="bad">reset</span>':o?o.high_resp.toFixed(2)+" ms":"not measured yet"}</td><td>${cell(r.med)}</td><td>${cell(r.low)}</td></tr>`}).join("")+"</tbody>";
 }
 function tick(time){
   if(!sim.playing)return;
@@ -314,6 +397,14 @@ function tick(time){
   if(sim.pos>=n){sim.pos=n;sim.playing=false}
   drawSim();requestAnimationFrame(tick);
 }
+function setTest(t){
+  test=t;sim.pos=0;sim.playing=false;draw.manual=false;
+  for(const b of document.querySelectorAll("#tests button"))b.setAttribute("aria-pressed",b.dataset.t===t);
+  $("testText").textContent=TESTS[t].text;$("csText").textContent=TESTS[t].cs;$("duelText").textContent=TESTS[t].duel;
+  draw();drawSim();
+}
+$("tests").innerHTML=Object.entries(TESTS).map(([k,v])=>`<button data-t="${k}">${v.name}</button>`).join("");
+$("tests").onclick=e=>{if(e.target.dataset.t)setTest(e.target.dataset.t)};
 $("simModes").innerHTML=[["SEM","1. The bug"],["PIP","2. Fix with PIP"],["PCP","3. Fix with PCP"]].map(([m,t])=>`<button data-m="${m}">${t}</button>`).join("");
 const play=()=>{sim.playing=true;sim.last=performance.now();requestAnimationFrame(tick)};
 $("simModes").onclick=e=>{const m=e.target.dataset.m;if(!m)return;const was=sim.playing;sim.mode=m;sim.pos=0;if(!was)play();drawSim()};
@@ -321,9 +412,9 @@ $("simWork").oninput=e=>{sim.work=+e.target.value;drawSim()};
 $("simPlay").onclick=()=>{if(sim.playing)sim.playing=false;else{if(sim.pos>=simulate(sim.mode,sim.work).steps.length)sim.pos=0;play()}drawSim()};
 $("simNext").onclick=()=>{sim.playing=false;sim.pos=Math.min(simulate(sim.mode,sim.work).steps.length,Math.floor(sim.pos+1e-6)+1);if(sim.pos%1===0&&sim.pos<simulate(sim.mode,sim.work).steps.length)sim.pos-=1e-6;drawSim()};
 $("simBack").onclick=()=>{sim.playing=false;sim.pos=Math.max(0,Math.ceil(sim.pos-1e-3)-1);if(sim.pos)sim.pos-=1e-6;drawSim()};
-$("simBoard").onclick=()=>post("/set",{mode:sim.mode,work:sim.work});
+$("simBoard").onclick=()=>post("/set",{test,mode:sim.mode,work:sim.work});
 addEventListener("resize",()=>{drawSim();draw()});
-drawSim();draw();poll();
+setTest("one");poll();
 </script>
 </body>
 </html>
